@@ -12,7 +12,7 @@ Microservicio **billing** de Fumiga Plagas (ADR-004). Cuentas de cobro mensuales
 - RN-BIL-01: una cuenta por cliente y mes con contrato vigente, por la cuota acordada. Número `FAC-AAAA-NNN`. Generar dos veces el mismo mes no duplica.
 - RN-BIL-02: Pendiente, Pagada, Vencida (desde el día siguiente al vencimiento), Anulada. Abonos parciales; solo se anula sin pagos.
 - RN-BIL-03: no es factura electrónica DIAN (fase posterior).
-- **Por confirmar con el dueño:** IVA 19 % sobre la cuota (RN-BIL-04) y 30 días para pagar (RN-BIL-05). Están en `Invoice.TAX_PERCENT` y `Invoice.DAYS_TO_PAY`.
+- RN-BIL-04/05 (confirmadas 2026-11-29): IVA 19 % sobre la cuota y 30 días para pagar. Están en `Invoice.TAX_PERCENT` y `Invoice.DAYS_TO_PAY`.
 
 ## Estructura (DDD + hexagonal)
 `billing-core` (dominio y caso de uso `Billing`, sin Spring) · `billing-adapters` (JDBC, cliente HTTP de contratos, REST) · `billing-app` (arranque y seguridad) · `platform` (copia común).
