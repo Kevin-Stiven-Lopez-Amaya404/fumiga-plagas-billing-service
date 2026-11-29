@@ -1,0 +1,6 @@
+target/
+**/target/
+.git/
+.github/
+*.log
+data/
