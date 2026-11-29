@@ -8,7 +8,7 @@ import java.util.UUID;
 
 /**
  * Cuenta de cobro mensual por contrato (RN-BIL-01). No es factura electronica DIAN (RN-BIL-03).
- * Por confirmar con el dueno: IVA 19 % sobre la cuota (RN-BIL-04) y 30 dias para pagar (RN-BIL-05).
+ * IVA 19 % sobre la cuota (RN-BIL-04) y 30 dias para pagar (RN-BIL-05), confirmadas por el dueno el 2026-11-29.
  */
 public record Invoice(UUID id, String number, UUID customerId, String customerName, String customerNit, String planName,
                       LocalDate period, LocalDate issuedOn, LocalDate dueOn, long subtotalCop, long taxCop, long totalCop,
