@@ -1,0 +1,13 @@
+# Secretos
+.env
+*.env.local
+# Maven
+target/
+# Fotos guardadas en desarrollo (LocalFileStorage)
+data/
+# IDE / SO
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

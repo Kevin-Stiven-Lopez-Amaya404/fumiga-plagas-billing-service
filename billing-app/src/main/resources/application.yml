@@ -1,0 +1,36 @@
+spring:
+  application:
+    name: billing-service
+  datasource:
+    url: ${FUMIGA_DB_URL:jdbc:postgresql://localhost:5432/fumiga}
+    username: ${FUMIGA_DB_USER:fumiga}
+    password: ${FUMIGA_DB_PASSWORD}
+  rabbitmq:
+    host: ${FUMIGA_RABBIT_HOST:localhost}
+    port: ${FUMIGA_RABBIT_PORT:5672}
+    username: ${FUMIGA_RABBIT_USER:fumiga}
+    password: ${FUMIGA_RABBIT_PASSWORD}
+    publisher-confirm-type: simple   # OutboxRelay espera la confirmacion del broker
+  jackson:
+    time-zone: America/Bogota
+
+server:
+  port: ${FUMIGA_BILLING_PORT:8095}
+
+fumiga:
+  jwt:
+    # Sin valor por defecto a proposito: la app no arranca sin secreto (RNF-03).
+    secret: ${FUMIGA_JWT_SECRET}
+  cors:
+    allowed-origins: ${FUMIGA_CORS_ALLOWED_ORIGINS:}
+  events:
+    outbox-schema: billing   # ADR-005: publica billing.invoice.issued y .paid
+  # billing lee los contratos de customers-service con la sesion del administrador
+  customers:
+    url: ${FUMIGA_CUSTOMERS_URL:http://localhost:8092}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
