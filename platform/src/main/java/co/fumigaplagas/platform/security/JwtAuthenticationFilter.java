@@ -36,7 +36,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                         .parseSignedClaims(header.substring(7)).getPayload();
                 String role = c.get("role", String.class);
                 AuthUser user = new AuthUser(UUID.fromString(c.getSubject()), role,
-                        uuidOrNull(c.get("customerId", String.class)), uuidOrNull(c.get("technicianId", String.class)));
+                        uuidOrNull(c.get("customerId", String.class)), uuidOrNull(c.get("technicianId", String.class)),
+                        sites(c.get("sites")));
                 var auth = new UsernamePasswordAuthenticationToken(user, null,
                         List.of(new SimpleGrantedAuthority("ROLE_" + role)));
                 SecurityContextHolder.getContext().setAuthentication(auth);
@@ -45,6 +46,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(request, response);
+    }
+
+    /** Claim "sites" (RN-IAM-02): lista de UUID en texto. Sin claim = ninguna sede. */
+    private static List<UUID> sites(Object claim) {
+        return claim instanceof List<?> list ? list.stream().map(o -> UUID.fromString(String.valueOf(o))).toList() : List.of();
     }
 
     private static UUID uuidOrNull(String value) {
