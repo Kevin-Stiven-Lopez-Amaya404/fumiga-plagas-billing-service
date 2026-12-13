@@ -52,7 +52,7 @@ public class JdbcInvoiceRepository implements InvoiceRepository {
 
     @Override
     public boolean existsForOrder(UUID orderId) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM billing.invoice WHERE order_id = ?)", Boolean.class, orderId));
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM billing.invoice WHERE order_id = ? AND status <> 'void')", Boolean.class, orderId));
     }
 
     @Override

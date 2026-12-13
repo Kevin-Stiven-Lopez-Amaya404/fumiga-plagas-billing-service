@@ -42,7 +42,7 @@ class BillingTest {
         public void insert(Invoice i) { stored.put(i.id(), i); }
         public void updateStatus(Invoice i) { stored.put(i.id(), i); }
         public Optional<Invoice> findById(UUID id) { return Optional.ofNullable(stored.get(id)); }
-        public boolean existsForOrder(UUID o) { return stored.values().stream().anyMatch(i -> o.equals(i.orderId())); }
+        public boolean existsForOrder(UUID o) { return stored.values().stream().anyMatch(i -> o.equals(i.orderId()) && i.status() != Invoice.Status.VOID); }
         public List<Invoice> byPeriod(LocalDate f, LocalDate t) {
             return stored.values().stream().filter(i -> !i.period().isBefore(f) && !i.period().isAfter(t)).toList();
         }
@@ -122,6 +122,7 @@ class BillingTest {
         assertEquals(Invoice.Display.VOID, b.voidInvoice(casa.id(), "Valor equivocado").display());
         assertEquals(1, b.search(null, null, null, EMPRESA).size());
         assertThrows(BillingException.class, () -> b.detail(empresa.id(), CASA));
+        assertTrue(b.onOrderEvent(OS_CASA).isPresent()); // anulada por valor equivocado: se vuelve a cobrar
     }
 
     @Test

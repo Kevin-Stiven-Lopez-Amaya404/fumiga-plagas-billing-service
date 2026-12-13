@@ -27,6 +27,7 @@ public final class Ports {
 
         Optional<Invoice> findById(UUID id);
 
+        /** Hay una cuenta no anulada de esa orden. */
         boolean existsForOrder(UUID orderId);
 
         /** Cuentas cuyo mes de servicio (period) esta entre from y to, ambos el primer dia del mes. */
