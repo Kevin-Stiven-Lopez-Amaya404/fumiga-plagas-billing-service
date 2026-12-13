@@ -12,13 +12,13 @@ import java.util.UUID;
 public final class Ports {
     private Ports() {}
 
-    /** Contratos de customers-service (el administrador que genera las facturas los lee con su sesion). */
-    public interface ContractsSource {
-        List<ContractInfo> activeContracts();
+    /**
+     * La orden (operations) y su cliente (customers), leidos con un token de servicio. Vacio si la orden no existe, no esta
+     * FINALIZADA o no tiene valor: entonces no hay nada que cobrar todavia.
+     */
+    public interface ServiceSource {
+        Optional<Invoice.Charge> chargeFor(UUID orderId);
     }
-
-    public record ContractInfo(UUID customerId, String customerName, String nit, String planName, long monthlyFeeCop,
-                               LocalDate startsOn, LocalDate endsOn) {}
 
     public interface InvoiceRepository {
         void insert(Invoice invoice);
@@ -27,7 +27,14 @@ public final class Ports {
 
         Optional<Invoice> findById(UUID id);
 
-        boolean exists(UUID customerId, LocalDate period);
+        /** Hay una cuenta no anulada de esa orden. */
+        boolean existsForOrder(UUID orderId);
+
+        /** Cuentas cuyo mes de servicio (period) esta entre from y to, ambos el primer dia del mes. */
+        List<Invoice> byPeriod(LocalDate from, LocalDate to);
+
+        /** Pagos recibidos entre esas fechas, con el cliente de su cuenta. */
+        List<PaymentRow> paymentsBetween(LocalDate from, LocalDate to);
 
         List<Invoice> search(LocalDate period, UUID customerId);
 
@@ -44,6 +51,8 @@ public final class Ports {
     public enum Method { TRANSFER, CASH, CHECK, CARD }
 
     public record Payment(UUID id, UUID invoiceId, long amountCop, LocalDate paidOn, Method method, String reference) {}
+
+    public record PaymentRow(LocalDate paidOn, long amountCop, UUID customerId, String customerName, String customerKind) {}
 
     public interface EventPublisher {
         void publish(String type, Map<String, Object> data);

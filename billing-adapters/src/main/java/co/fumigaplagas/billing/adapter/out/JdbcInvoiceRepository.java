@@ -3,6 +3,7 @@ package co.fumigaplagas.billing.adapter.out;
 import co.fumigaplagas.billing.application.port.out.Ports.InvoiceRepository;
 import co.fumigaplagas.billing.application.port.out.Ports.Method;
 import co.fumigaplagas.billing.application.port.out.Ports.Payment;
+import co.fumigaplagas.billing.application.port.out.Ports.PaymentRow;
 import co.fumigaplagas.billing.domain.model.Invoice;
 import java.sql.Date;
 import java.sql.ResultSet;
@@ -20,8 +21,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 /** Esquema billing (fumiga-plagas-billing-db). */
 public class JdbcInvoiceRepository implements InvoiceRepository {
-    private static final String COLUMNS = "id, number, customer_id, customer_name, customer_nit, plan_name, period, issued_on, due_on, "
-            + "subtotal_cop, tax_cop, total_cop, status, void_reason, created_at";
+    private static final String COLUMNS = "id, number, customer_id, customer_name, customer_nit, customer_kind, plan_name, order_id, order_code, site_name, "
+            + "service_date, period, issued_on, due_on, subtotal_cop, tax_cop, total_cop, status, void_reason, created_at";
 
     private final JdbcTemplate jdbc;
 
@@ -31,8 +32,9 @@ public class JdbcInvoiceRepository implements InvoiceRepository {
 
     @Override
     public void insert(Invoice i) {
-        jdbc.update("INSERT INTO billing.invoice (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                i.id(), i.number(), i.customerId(), i.customerName(), i.customerNit(), i.planName(), Date.valueOf(i.period()),
+        jdbc.update("INSERT INTO billing.invoice (" + COLUMNS + ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                i.id(), i.number(), i.customerId(), i.customerName(), i.customerNit(), i.customerKind(), i.planName(), i.orderId(),
+                i.orderCode(), i.siteName(), i.serviceDate() == null ? null : Date.valueOf(i.serviceDate()), Date.valueOf(i.period()),
                 Date.valueOf(i.issuedOn()), Date.valueOf(i.dueOn()), i.subtotalCop(), i.taxCop(), i.totalCop(),
                 i.status().name().toLowerCase(Locale.ROOT), i.voidReason(), Timestamp.from(i.createdAt()));
     }
@@ -49,9 +51,23 @@ public class JdbcInvoiceRepository implements InvoiceRepository {
     }
 
     @Override
-    public boolean exists(UUID customerId, java.time.LocalDate period) {
-        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM billing.invoice WHERE customer_id = ? AND period = ?)",
-                Boolean.class, customerId, Date.valueOf(period)));
+    public boolean existsForOrder(UUID orderId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS (SELECT 1 FROM billing.invoice WHERE order_id = ? AND status <> 'void')", Boolean.class, orderId));
+    }
+
+    @Override
+    public List<Invoice> byPeriod(java.time.LocalDate from, java.time.LocalDate to) {
+        return jdbc.query("SELECT " + COLUMNS + " FROM billing.invoice WHERE period BETWEEN ? AND ?", (rs, n) -> map(rs),
+                Date.valueOf(from), Date.valueOf(to));
+    }
+
+    @Override
+    public List<PaymentRow> paymentsBetween(java.time.LocalDate from, java.time.LocalDate to) {
+        return jdbc.query("""
+                SELECT p.paid_on, p.amount_cop, i.customer_id, i.customer_name, i.customer_kind
+                FROM billing.payment p JOIN billing.invoice i ON i.id = p.invoice_id WHERE p.paid_on BETWEEN ? AND ?""",
+                (rs, n) -> new PaymentRow(rs.getDate("paid_on").toLocalDate(), rs.getLong("amount_cop"), rs.getObject("customer_id", UUID.class),
+                        rs.getString("customer_name"), rs.getString("customer_kind")), Date.valueOf(from), Date.valueOf(to));
     }
 
     @Override
@@ -60,7 +76,7 @@ public class JdbcInvoiceRepository implements InvoiceRepository {
         List<Object> args = new ArrayList<>();
         if (period != null) { where.append(" AND period = ?"); args.add(Date.valueOf(period)); }
         if (customerId != null) { where.append(" AND customer_id = ?"); args.add(customerId); }
-        return jdbc.query("SELECT " + COLUMNS + " FROM billing.invoice" + where + " ORDER BY period DESC, number DESC LIMIT 1000",
+        return jdbc.query("SELECT " + COLUMNS + " FROM billing.invoice" + where + " ORDER BY issued_on DESC, number DESC LIMIT 1000",
                 (rs, n) -> map(rs), args.toArray());
     }
 
@@ -95,8 +111,9 @@ public class JdbcInvoiceRepository implements InvoiceRepository {
 
     private static Invoice map(ResultSet rs) throws SQLException {
         return new Invoice(rs.getObject("id", UUID.class), rs.getString("number"), rs.getObject("customer_id", UUID.class),
-                rs.getString("customer_name"), rs.getString("customer_nit"), rs.getString("plan_name"),
-                rs.getDate("period").toLocalDate(), rs.getDate("issued_on").toLocalDate(), rs.getDate("due_on").toLocalDate(),
+                rs.getString("customer_name"), rs.getString("customer_nit"), rs.getString("customer_kind"), rs.getString("plan_name"),
+                rs.getObject("order_id", UUID.class), rs.getString("order_code"), rs.getString("site_name"),
+                rs.getDate("service_date") == null ? null : rs.getDate("service_date").toLocalDate(), rs.getDate("period").toLocalDate(), rs.getDate("issued_on").toLocalDate(), rs.getDate("due_on").toLocalDate(),
                 rs.getLong("subtotal_cop"), rs.getLong("tax_cop"), rs.getLong("total_cop"),
                 Invoice.Status.valueOf(rs.getString("status").toUpperCase(Locale.ROOT)), rs.getString("void_reason"),
                 rs.getTimestamp("created_at").toInstant());

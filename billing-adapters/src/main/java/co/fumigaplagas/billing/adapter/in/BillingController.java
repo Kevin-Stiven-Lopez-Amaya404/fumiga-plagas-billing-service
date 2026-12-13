@@ -41,19 +41,14 @@ public class BillingController {
         this.tx = tx;
     }
 
-    public record GenerateRequest(@NotNull YearMonth period) {}
-
-    public record GenerateResponse(YearMonth period, int created, List<String> numbers, List<String> skipped) {}
-
     public record PaymentRequest(@Positive long amountCop, @NotNull LocalDate paidOn, @NotNull Method method, String reference) {}
 
     public record VoidRequest(@NotBlank String reason) {}
 
-    @PostMapping("/billing/generate")
-    public ResponseEntity<GenerateResponse> generate(@Valid @RequestBody GenerateRequest r) {
-        var g = tx.execute(s -> billing.generate(r.period()));
-        return ResponseEntity.status(HttpStatus.CREATED).body(new GenerateResponse(g.period(), g.created().size(),
-                g.created().stream().map(Invoice::number).toList(), g.skipped()));
+    /** Trazabilidad del dinero (solo ADMIN, SecurityConfig): facturado, cobrado y pendiente por mes, cliente y tipo. */
+    @GetMapping("/billing/income")
+    public Billing.IncomeReport income(@RequestParam YearMonth from, @RequestParam YearMonth to) {
+        return billing.income(from, to);
     }
 
     @GetMapping("/invoices")

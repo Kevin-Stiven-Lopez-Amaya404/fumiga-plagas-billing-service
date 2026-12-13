@@ -1,65 +1,106 @@
 package co.fumigaplagas.billing.application.usecase;
 
-import co.fumigaplagas.billing.application.port.out.Ports.ContractInfo;
-import co.fumigaplagas.billing.application.port.out.Ports.ContractsSource;
 import co.fumigaplagas.billing.application.port.out.Ports.EventPublisher;
 import co.fumigaplagas.billing.application.port.out.Ports.InvoiceRepository;
 import co.fumigaplagas.billing.application.port.out.Ports.Method;
 import co.fumigaplagas.billing.application.port.out.Ports.Payment;
+import co.fumigaplagas.billing.application.port.out.Ports.PaymentRow;
+import co.fumigaplagas.billing.application.port.out.Ports.ServiceSource;
 import co.fumigaplagas.billing.domain.BillingException;
 import co.fumigaplagas.billing.domain.model.Invoice;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.YearMonth;
-import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
 import java.util.UUID;
 
-/** HU-ADM-013: generar las facturas del mes y registrar pagos (RN-BIL-01, RN-BIL-02). */
+/** HU-ADM-013: cobrar cada servicio finalizado, registrar pagos (RN-BIL-02) y trazar el dinero. */
 public class Billing {
     private final InvoiceRepository invoices;
-    private final ContractsSource contracts;
+    private final ServiceSource services;
     private final EventPublisher events;
     private final Clock clock;
 
-    public Billing(InvoiceRepository invoices, ContractsSource contracts, EventPublisher events, Clock clock) {
+    public Billing(InvoiceRepository invoices, ServiceSource services, EventPublisher events, Clock clock) {
         this.invoices = invoices;
-        this.contracts = contracts;
+        this.services = services;
         this.events = events;
         this.clock = clock;
     }
-
-    public record Generated(YearMonth period, List<Invoice> created, List<String> skipped) {}
 
     public record InvoiceView(Invoice invoice, long paidCop, long balanceCop, Invoice.Display display) {}
 
     public record InvoiceDetail(InvoiceView invoice, List<Payment> payments) {}
 
-    /** RN-BIL-01: una por cliente con contrato vigente en el mes. Repetir la generacion no duplica. */
-    public Generated generate(YearMonth period) {
-        if (period == null) throw BillingException.invalid("BIL_PERIOD", "Indica el mes a facturar");
-        if (period.isAfter(YearMonth.now(clock))) throw BillingException.invalid("BIL_FUTURE", "No se factura un mes que no ha empezado");
-        LocalDate first = period.atDay(1), last = period.atEndOfMonth(), today = LocalDate.now(clock);
-        List<Invoice> created = new ArrayList<>();
-        List<String> skipped = new ArrayList<>();
-        for (ContractInfo c : contracts.activeContracts()) {
-            if (c.startsOn().isAfter(last) || c.endsOn().isBefore(first)) {
-                skipped.add(c.customerName() + ": contrato no vigente en " + period);
-            } else if (invoices.exists(c.customerId(), first)) {
-                skipped.add(c.customerName() + ": ya tiene factura de " + period);
-            } else if (c.monthlyFeeCop() <= 0) {
-                skipped.add(c.customerName() + ": el contrato no tiene cuota mensual");
-            } else {
-                Invoice inv = Invoice.issue(c.customerId(), c.customerName(), c.nit(), c.planName(), c.monthlyFeeCop(), period, today,
-                        invoices.nextSequence(), clock.instant());
-                invoices.insert(inv);
-                events.publish("billing.invoice.issued", Map.of("invoiceId", inv.id().toString(), "number", inv.number(),
-                        "customerId", inv.customerId().toString(), "totalCop", inv.totalCop(), "dueOn", inv.dueOn().toString()));
-                created.add(inv);
-            }
+    /** Una fila del reporte de ingresos: key = mes (AAAA-MM), id de cliente o tipo de cliente. */
+    public record IncomeLine(String key, String label, String customerKind, int services, long invoicedCop, long collectedCop, long pendingCop) {}
+
+    public record IncomeReport(YearMonth from, YearMonth to, IncomeLine totals, List<IncomeLine> byMonth, List<IncomeLine> byCustomer,
+                               List<IncomeLine> byKind) {}
+
+    /**
+     * Cobro por servicio (dueño, 2026-12-13): al finalizar una orden con valor, o al ponerle valor a una ya finalizada, se emite
+     * su cuenta de cobro. Idempotente: el evento puede llegar dos veces y la orden se cobra una sola vez.
+     */
+    public Optional<Invoice> onOrderEvent(UUID orderId) {
+        if (invoices.existsForOrder(orderId)) return Optional.empty();
+        Optional<Invoice.Charge> charge = services.chargeFor(orderId).filter(c -> c.priceCop() > 0);
+        if (charge.isEmpty()) return Optional.empty();
+        Invoice inv = Invoice.forService(charge.get(), LocalDate.now(clock), invoices.nextSequence(), clock.instant());
+        invoices.insert(inv);
+        events.publish("billing.invoice.issued", Map.of("invoiceId", inv.id().toString(), "number", inv.number(),
+                "customerId", inv.customerId().toString(), "orderId", orderId.toString(), "totalCop", inv.totalCop(),
+                "dueOn", inv.dueOn().toString()));
+        return Optional.of(inv);
+    }
+
+    /** Trazabilidad del dinero: facturado por mes del servicio, cobrado por fecha de pago, saldo de lo facturado. */
+    public IncomeReport income(YearMonth from, YearMonth to) {
+        if (from == null || to == null || from.isAfter(to) || from.plusMonths(24).isBefore(to)) {
+            throw BillingException.invalid("BIL_RANGE", "Elige un rango de hasta 24 meses");
         }
-        return new Generated(period, created, skipped);
+        List<Invoice> issued = invoices.byPeriod(from.atDay(1), to.atDay(1)).stream().filter(i -> i.status() != Invoice.Status.VOID).toList();
+        Map<UUID, Long> paid = invoices.paidByInvoice(issued.stream().map(Invoice::id).toList());
+        List<PaymentRow> received = invoices.paymentsBetween(from.atDay(1), to.atEndOfMonth());
+
+        Map<String, long[]> month = new TreeMap<>(), customer = new LinkedHashMap<>(), kind = new TreeMap<>();
+        Map<String, String[]> customerInfo = new HashMap<>();
+        for (Invoice i : issued) {
+            long pending = i.totalCop() - paid.getOrDefault(i.id(), 0L);
+            add(month, YearMonth.from(i.period()).toString(), 1, i.totalCop(), 0, pending);
+            add(customer, i.customerId().toString(), 1, i.totalCop(), 0, pending);
+            add(kind, i.customerKind(), 1, i.totalCop(), 0, pending);
+            customerInfo.put(i.customerId().toString(), new String[] {i.customerName(), i.customerKind()});
+        }
+        for (PaymentRow p : received) {
+            add(month, YearMonth.from(p.paidOn()).toString(), 0, 0, p.amountCop(), 0);
+            add(customer, p.customerId().toString(), 0, 0, p.amountCop(), 0);
+            add(kind, p.customerKind(), 0, 0, p.amountCop(), 0);
+            customerInfo.putIfAbsent(p.customerId().toString(), new String[] {p.customerName(), p.customerKind()});
+        }
+        long[] total = new long[4];
+        month.values().forEach(v -> { for (int k = 0; k < 4; k++) total[k] += v[k]; });
+        List<IncomeLine> byCustomer = customer.entrySet().stream()
+                .map(e -> line(e.getKey(), customerInfo.get(e.getKey())[0], customerInfo.get(e.getKey())[1], e.getValue()))
+                .sorted(Comparator.comparingLong(IncomeLine::invoicedCop).reversed()).toList();
+        return new IncomeReport(from, to, line("TOTAL", "Total", null, total),
+                month.entrySet().stream().map(e -> line(e.getKey(), e.getKey(), null, e.getValue())).toList(), byCustomer,
+                kind.entrySet().stream().map(e -> line(e.getKey(), e.getKey(), e.getKey(), e.getValue())).toList());
+    }
+
+    private static void add(Map<String, long[]> into, String key, long services, long invoiced, long collected, long pending) {
+        long[] v = into.computeIfAbsent(key, k -> new long[4]);
+        v[0] += services; v[1] += invoiced; v[2] += collected; v[3] += pending;
+    }
+
+    private static IncomeLine line(String key, String label, String kind, long[] v) {
+        return new IncomeLine(key, label, kind, (int) v[0], v[1], v[2], v[3]);
     }
 
     /** customerScope != null: un cliente solo ve sus facturas. */
