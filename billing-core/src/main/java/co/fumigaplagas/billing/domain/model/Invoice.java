@@ -3,14 +3,15 @@ package co.fumigaplagas.billing.domain.model;
 import co.fumigaplagas.billing.domain.BillingException;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.util.UUID;
 
 /**
- * Cuenta de cobro mensual por contrato (RN-BIL-01). No es factura electronica DIAN (RN-BIL-03).
- * IVA 19 % sobre la cuota (RN-BIL-04) y 30 dias para pagar (RN-BIL-05), confirmadas por el dueno el 2026-11-29.
+ * Cuenta de cobro de UN servicio (cobro por servicio, dueño 2026-12-13; antes era mensual por contrato y esas cuentas viejas
+ * conservan planName y no tienen orden). No es factura electronica DIAN (RN-BIL-03). IVA 19 % solo si el cliente lo cobra
+ * (RN-BIL-04 ajustada) y 30 dias para pagar (RN-BIL-05). period = primer dia del mes del servicio.
  */
-public record Invoice(UUID id, String number, UUID customerId, String customerName, String customerNit, String planName,
+public record Invoice(UUID id, String number, UUID customerId, String customerName, String customerNit, String customerKind,
+                      String planName, UUID orderId, String orderCode, String siteName, LocalDate serviceDate,
                       LocalDate period, LocalDate issuedOn, LocalDate dueOn, long subtotalCop, long taxCop, long totalCop,
                       Status status, String voidReason, Instant createdAt) {
 
@@ -22,12 +23,16 @@ public record Invoice(UUID id, String number, UUID customerId, String customerNa
     /** RN-BIL-02: lo que ve el administrador. Vencida = emitida y ya paso la fecha limite. */
     public enum Display { PENDING, PAID, OVERDUE, VOID }
 
-    public static Invoice issue(UUID customerId, String customerName, String nit, String planName, long monthlyFeeCop,
-                                YearMonth period, LocalDate issuedOn, long sequence, Instant now) {
-        if (monthlyFeeCop <= 0) throw BillingException.invalid("BIL_FEE", "El contrato de " + customerName + " no tiene cuota mensual");
-        long tax = Math.round(monthlyFeeCop * TAX_PERCENT / 100.0);
-        return new Invoice(UUID.randomUUID(), number(issuedOn.getYear(), sequence), customerId, customerName, nit, planName,
-                period.atDay(1), issuedOn, issuedOn.plusDays(DAYS_TO_PAY), monthlyFeeCop, tax, monthlyFeeCop + tax,
+    /** Lo que billing necesita de la orden finalizada y de su cliente para cobrarla. */
+    public record Charge(UUID orderId, String orderCode, LocalDate serviceDate, String siteName, long priceCop, UUID customerId,
+                         String customerName, String customerDocument, String customerKind, boolean chargesVat) {}
+
+    public static Invoice forService(Charge c, LocalDate issuedOn, long sequence, Instant now) {
+        if (c.priceCop() <= 0) throw BillingException.invalid("BIL_FEE", "La orden " + c.orderCode() + " no tiene valor");
+        long tax = c.chargesVat() ? Math.round(c.priceCop() * TAX_PERCENT / 100.0) : 0;
+        return new Invoice(UUID.randomUUID(), number(issuedOn.getYear(), sequence), c.customerId(), c.customerName(),
+                c.customerDocument(), c.customerKind(), null, c.orderId(), c.orderCode(), c.siteName(), c.serviceDate(),
+                c.serviceDate().withDayOfMonth(1), issuedOn, issuedOn.plusDays(DAYS_TO_PAY), c.priceCop(), tax, c.priceCop() + tax,
                 Status.ISSUED, null, now);
     }
 
@@ -62,7 +67,7 @@ public record Invoice(UUID id, String number, UUID customerId, String customerNa
     }
 
     private Invoice withStatus(Status s, String reason) {
-        return new Invoice(id, number, customerId, customerName, customerNit, planName, period, issuedOn, dueOn, subtotalCop, taxCop,
-                totalCop, s, reason, createdAt);
+        return new Invoice(id, number, customerId, customerName, customerNit, customerKind, planName, orderId, orderCode, siteName,
+                serviceDate, period, issuedOn, dueOn, subtotalCop, taxCop, totalCop, s, reason, createdAt);
     }
 }
